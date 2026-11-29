@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { roomNameOf, toHomeDevices, type HomeStatusResource } from './tracking-api.ts';
+import { roomNameOf, toDeviceEvent, toHomeDevices, type HomeStatusResource } from './tracking-api.ts';
 
 describe('toHomeDevices', () => {
   const resource: HomeStatusResource = {
@@ -43,5 +43,28 @@ describe('toHomeDevices', () => {
     expect(roomNameOf('habitacion-3')).toBe('Habitación 3');
     expect(roomNameOf('sala_principal')).toBe('Sala principal');
     expect(roomNameOf('')).toBe('Sin habitación');
+  });
+});
+
+describe('device events', () => {
+  it('fills each device history from the recent events and tells its last action', async () => {
+    const { lastAction } = await import('../domain/model/device.entity.ts');
+    const home = toHomeDevices({
+      householdId: 1, edgeLink: 'OFFLINE', offlineSince: '2026-11-28T10:00:00Z', mayHavePendingEvents: true,
+      devices: [{ deviceId: 7, alias: 'Luz', type: 'LIGHT', roomKey: 'sala', connectionStatus: 'CONNECTED', stale: true }],
+    }, [
+      { eventId: 'e1', type: 'COMMAND_REQUESTED', deviceId: 7, action: 'on', occurredAt: '2026-11-28T09:00:00Z' },
+      { eventId: 'e2', type: 'COMMAND_RESULT', deviceId: 7, action: 'on', result: 'FAILED', origin: 'SYNCED', occurredAt: '2026-11-28T09:00:01Z' },
+      { eventId: 'e3', type: 'HELP_REQUESTED', occurredAt: '2026-11-28T09:30:00Z' },
+    ]);
+    const [light] = home.devices;
+    expect(home).toMatchObject({ hubOnline: false, offlineSince: '2026-11-28T10:00:00Z', mayHavePendingEvents: true });
+    expect(light.history.map((event) => event.id)).toEqual(['e2', 'e1']);
+    expect(lastAction(light.history)).toMatchObject({ title: 'No se pudo encender', tone: 'warning', synced: true });
+  });
+
+  it('describes a voice command rejected for low confidence without running anything', () => {
+    expect(toDeviceEvent({ eventId: 'x', type: 'COMMAND_REJECTED', result: 'REJECTED_LOW_CONFIDENCE', occurredAt: '2026-11-28T09:00:00Z' }))
+      .toMatchObject({ title: 'Orden no reconocida', command: true, tone: 'info' });
   });
 });

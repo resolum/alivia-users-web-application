@@ -113,7 +113,14 @@ export function ActivityFormDrawer({
       const caregiver = caregivers.find((item) => item.id === values.caregiverId);
       onSaved(await scheduleActivity(command, caregiver?.fullName ?? '', actor), editingId === null);
     } catch (error) {
-      setFailed(error instanceof AssistanceApiError && error.code === 'unavailable' ? 'Esta acción todavía no está disponible en Alivia.' : 'No pudimos guardar la actividad. Inténtalo de nuevo.');
+      const code = error instanceof AssistanceApiError ? error.code : null;
+      setFailed(
+        code === 'unavailable'
+          ? 'Esta acción todavía no está disponible en Alivia.'
+          : code === 'not_found'
+            ? 'Tu cuenta aún no tiene una persona asistida registrada. Regístrala para programar actividades.'
+            : 'No pudimos guardar la actividad. Inténtalo de nuevo.',
+      );
     } finally {
       setSaving(false);
     }

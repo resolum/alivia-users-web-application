@@ -310,36 +310,34 @@ const httpAssistanceApi: AssistanceApi = {
 
   updateAssistedPerson: async (person, command) => {
     const { firstName, lastName, birthDate, kinship } = command.values;
-    try {
-      const response = await BaseApi.request(
-        `${BASE_URL}/assisted-persons/${encodeURIComponent(person.id)}`,
-        {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            firstName,
-            lastName,
-            birthDate,
-            phoneNumber: command.phone ? command.phone.replace(/\D/g, '') : null,
-            kinship,
-          }),
-        },
-        { authenticated: true },
-      );
-      if (response.ok) {
-        return new AssistedPerson({
-          ...person,
+    // A non-numeric id is the sample person shown while the account has none in the backend.
+    if (!/^\d+$/.test(person.id)) throw new AssistanceApiError('not_found');
+    const response = await BaseApi.request(
+      `${BASE_URL}/assisted-persons/${encodeURIComponent(person.id)}`,
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
           firstName,
           lastName,
           birthDate,
+          phoneNumber: command.phone ? command.phone.replace(/\D/g, '') : null,
           kinship,
-          phone: command.phone,
-        });
-      }
-    } catch (e) {
-      console.warn('Failed to update assisted person on backend', e);
-    }
-    return localAssistanceApi.updateAssistedPerson(person, command);
+        }),
+      },
+      { authenticated: true },
+    );
+    if (response.status === 403) throw new AssistanceApiError('forbidden');
+    if (response.status === 404) throw new AssistanceApiError('not_found');
+    if (!response.ok) throw new Error(`No se pudo actualizar la persona asistida (${response.status}).`);
+    return new AssistedPerson({
+      ...person,
+      firstName,
+      lastName,
+      birthDate,
+      kinship,
+      phone: command.phone,
+    });
   },
 
   getCareNetwork: async () => {
@@ -707,49 +705,54 @@ const httpAssistanceApi: AssistanceApi = {
       medication: 'MEDICATION',
     };
     const backendType = typeMapping[type] || (type || 'hygiene').toUpperCase();
-    try {
-      const createResponse = await BaseApi.request(
-        `${BASE_URL}/activities`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            type: backendType,
-            title: values.title,
-            description: values.notes || values.title,
-          }),
-        },
-        { authenticated: true },
-      );
-      if (createResponse.ok) {
-        const activityId = await createResponse.json();
-        const [hours, minutes] = values.time.split(':').map(Number);
-        const duration = values.durationMinutes ?? 30;
-        const endMinutes = hours * 60 + minutes + duration;
-        const endH = Math.floor(endMinutes / 60) % 24;
-        const endM = endMinutes % 60;
-        const endTime = `${String(endH).padStart(2, '0')}:${String(endM).padStart(2, '0')}:00`;
+    // The backend creates the activity for one assisted person; without its id it answers 404.
+    const personsResponse = await BaseApi.request(`${BASE_URL}/assisted-persons`, { method: 'GET' }, { authenticated: true });
+    const persons: unknown = personsResponse.ok ? await personsResponse.json() : null;
+    const person = (Array.isArray(persons) ? persons[0] : persons) as { id?: number } | null;
+    if (person?.id == null) throw new AssistanceApiError('not_found');
 
-        await BaseApi.request(
-          `${BASE_URL}/activities/${activityId}/assignments`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              caregiverId: Number(values.caregiverId) || null,
-              scheduleType: values.repetition === 'none' ? 'ONCE' : 'WEEKLY',
-              days: values.repetition === 'none' ? [] : ['MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY', 'SUNDAY'],
-              date: values.date,
-              startTime: `${values.time}:00`,
-              endTime,
-            }),
-          },
-          { authenticated: true },
-        );
-      }
-    } catch (e) {
-      console.warn('Failed to schedule activity on backend, saving locally', e);
-    }
+    const createResponse = await BaseApi.request(
+      `${BASE_URL}/activities`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          assistedPersonId: person.id,
+          type: backendType,
+          title: values.title,
+          description: values.notes || values.title,
+        }),
+      },
+      { authenticated: true },
+    );
+    if (!createResponse.ok) throw new Error(`No se pudo crear la actividad (${createResponse.status}).`);
+    const activityId = await createResponse.json();
+    const [hours, minutes] = values.time.split(':').map(Number);
+    const duration = values.durationMinutes ?? 30;
+    const endMinutes = hours * 60 + minutes + duration;
+    const endH = Math.floor(endMinutes / 60) % 24;
+    const endM = endMinutes % 60;
+    const endTime = `${String(endH).padStart(2, '0')}:${String(endM).padStart(2, '0')}:00`;
+
+    const assignResponse = await BaseApi.request(
+      `${BASE_URL}/activities/${activityId}/assignments`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          caregiverId: Number(values.caregiverId) || null,
+          scheduleType: values.repetition === 'none' ? 'ONE_TIME' : 'WEEKLY',
+          days: values.repetition === 'none' ? [] : ['MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY', 'SUNDAY'],
+          date: values.date,
+          startTime: `${values.time}:00`,
+          endTime,
+        }),
+      },
+      { authenticated: true },
+    );
+    if (!assignResponse.ok) throw new Error(`No se pudo programar la actividad (${assignResponse.status}).`);
+    // A failure above reaches the form: saving only in this browser would vanish on reload, since the agenda comes from the backend.
+    // shortcut: the row on screen is built locally until the agenda reloads; upgrade by mapping the created activity.
     return localAssistanceApi.scheduleActivity(command, caregiverName, actor);
   },
 

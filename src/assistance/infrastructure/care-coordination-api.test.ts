@@ -10,7 +10,10 @@ const caregiver = (id: string) => new Caregiver(caregivers.find(id)!);
 const empty = { attended: [], pending: [] };
 
 describe('shifts and handovers HTTP API integration', () => {
+  // The backend API is picked only when the agenda endpoint is configured; the other suites keep the local one.
+  vi.stubEnv('VITE_CARE_AGENDA_ENDPOINT_PATH', 'care-agenda');
   const api = getCareCoordinationApi();
+  vi.unstubAllEnvs();
 
   it('lists shifts from backend when fetch returns 200', async () => {
     const mockShifts = [

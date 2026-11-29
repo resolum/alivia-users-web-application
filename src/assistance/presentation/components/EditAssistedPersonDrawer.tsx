@@ -1,3 +1,4 @@
+import { saveErrorMessage } from '../save-error-message.ts';
 import { useState, type FormEvent } from 'react';
 import { Lock } from 'lucide-react';
 import { toIsoDate } from '@/shared/domain/model/valueobjects/relative-time.ts';
@@ -37,7 +38,7 @@ export function EditAssistedPersonDrawer({ open, person, onClose, onSaved }: Edi
   const [values, setValues] = useState(() => valuesOf(person));
   const [submitted, setSubmitted] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
 
   const [wasOpen, setWasOpen] = useState(open);
   if (open !== wasOpen) {
@@ -45,7 +46,7 @@ export function EditAssistedPersonDrawer({ open, person, onClose, onSaved }: Edi
     if (open) {
       setValues(valuesOf(person));
       setSubmitted(false);
-      setFailed(false);
+      setFailed(null);
     }
   }
 
@@ -59,11 +60,11 @@ export function EditAssistedPersonDrawer({ open, person, onClose, onSaved }: Edi
     setSubmitted(true);
     if (Object.keys(command.validate()).length > 0) return;
     setSaving(true);
-    setFailed(false);
+    setFailed(null);
     try {
       onSaved(await updateAssistedPerson(person, command));
-    } catch {
-      setFailed(true);
+    } catch (error) {
+      setFailed(saveErrorMessage(error, 'No pudimos guardar los cambios. Inténtalo de nuevo.'));
     } finally {
       setSaving(false);
     }
@@ -172,7 +173,7 @@ export function EditAssistedPersonDrawer({ open, person, onClose, onSaved }: Edi
 
         {failed && (
           <p role="alert" className="rounded-lg bg-alivia-danger/10 px-3 py-2 text-sm text-alivia-danger">
-            No pudimos guardar los cambios. Inténtalo de nuevo.
+            {failed}
           </p>
         )}
       </form>

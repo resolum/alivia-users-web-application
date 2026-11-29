@@ -1,4 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+
+// The endpoint reads its paths when the module loads, and tests run without an .env file.
+vi.hoisted(() => {
+  vi.stubEnv('VITE_IAM_FORGOT_PASSWORD_ENDPOINT_PATH', 'auth/forgot-password');
+  vi.stubEnv('VITE_IAM_RESET_PASSWORD_ENDPOINT_PATH', 'auth/reset-password');
+  vi.stubEnv('VITE_IAM_CHANGE_PASSWORD_ENDPOINT_PATH', 'auth/change-password');
+});
 import { ChangePasswordCommand } from '../../domain/model/change-password.command.ts';
 import { ForgotPasswordCommand } from '../../domain/model/forgot-password.command.ts';
 import { ResetPasswordCommand } from '../../domain/model/reset-password.command.ts';

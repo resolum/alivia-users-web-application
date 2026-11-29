@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
-import { ArrowRight, BedDouble, Cpu, Flag, Plug, RefreshCw, WifiOff } from 'lucide-react';
+import { ArrowRight, BedDouble, CloudCheck, Cpu, Flag, Plug, RefreshCw, WifiOff } from 'lucide-react';
 import { useCareActor } from '@/assistance/index.ts';
 import { formatDateTime, formatRelative, formatTime } from '@/shared/domain/model/valueobjects/relative-time.ts';
 import {
@@ -149,7 +149,7 @@ function RecentEvents({ events, onOpen }: { readonly events: readonly HomeEvent[
       ) : (
         <ol className="mt-3 divide-y divide-alivia-primary-mist">
           {shown.map((event) => (
-            <li key={`${event.deviceId}-${event.at}`} className="flex flex-wrap items-start gap-x-4 gap-y-1 py-3">
+            <li key={event.id ?? `${event.deviceId}-${event.at}`} className="flex flex-wrap items-start gap-x-4 gap-y-1 py-3">
               <time dateTime={event.at} title={formatDateTime(event.at)} className="w-20 shrink-0 text-sm font-semibold text-alivia-primary-dark tabular-nums">
                 {formatTime(event.at)}
                 <span className="block text-xs font-normal text-alivia-hint">{formatRelative(event.at)}</span>
@@ -203,6 +203,8 @@ export function DevicesView() {
   const selected = home?.devices.find((device) => device.id === selectedId) ?? null;
   const connection = home ? homeConnection(home) : null;
   const lastSync = connection?.lastUpdateAt;
+  // The backend keeps each event once by its Edge id, so a resend never shows twice here.
+  const synced = home ? recentEvents(home.devices, Number.MAX_SAFE_INTEGER).filter((event) => event.synced) : [];
 
   const select = (id: string | null) =>
     setParams(
@@ -266,15 +268,37 @@ export function DevicesView() {
         <div role="alert" className="flex items-start gap-3 rounded-2xl border border-alivia-warning/40 bg-alivia-warning-soft px-4 py-3 text-sm">
           <WifiOff className="mt-0.5 size-5 shrink-0 text-alivia-warning" aria-hidden="true" />
           <div>
-            <p className="font-semibold text-alivia-text">La vivienda perdió la conexión</p>
-            <p className="text-alivia-text-muted">
-              {connection.lastUpdateAt
-                ? `Lo que ves es la última actualización recibida (${formatDateTime(connection.lastUpdateAt)}).`
-                : 'Aún no recibimos datos de la vivienda.'}{' '}
-              Puede haber eventos pendientes que aparecerán cuando vuelva la conexión.
+            <p className="font-semibold text-alivia-text">
+              Hogar sin conexión{home?.offlineSince ? ` desde ${formatDateTime(home.offlineSince)}` : ''}
             </p>
+            <p className="text-alivia-text-muted">
+              Los dispositivos esenciales siguen funcionando con el control local de la vivienda.{' '}
+              {connection.lastUpdateAt
+                ? `Última sincronización: ${formatDateTime(connection.lastUpdateAt)}.`
+                : 'Aún no recibimos datos de la vivienda.'}
+            </p>
+            {(home?.mayHavePendingEvents ?? true) && (
+              <p className="mt-1 font-semibold text-alivia-text">
+                Hay eventos pendientes de sincronizar: aparecerán en el historial cuando vuelva la conexión.
+              </p>
+            )}
           </div>
         </div>
+      )}
+
+      {connection?.online && home?.mayHavePendingEvents && (
+        <p role="status" className="flex items-center gap-2 rounded-2xl bg-alivia-page px-4 py-3 text-sm text-alivia-text">
+          <RefreshCw className="size-4 shrink-0 text-alivia-secondary-deep" aria-hidden="true" />
+          La vivienda volvió a conectarse y está enviando los eventos pendientes.
+        </p>
+      )}
+
+      {connection?.online && !home?.mayHavePendingEvents && synced.length > 0 && (
+        <p role="status" className="flex items-center gap-2 rounded-2xl bg-alivia-mint px-4 py-3 text-sm text-alivia-text">
+          <CloudCheck className="size-4 shrink-0 text-alivia-secondary-deep" aria-hidden="true" />
+          {synced.length === 1 ? '1 evento ejecutado sin Internet se sincronizó' : `${synced.length} eventos ejecutados sin Internet se sincronizaron`}{' '}
+          y se incorporaron al historial una sola vez.
+        </p>
       )}
 
       {home && home.devices.length > 0 && (

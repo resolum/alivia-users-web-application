@@ -1,25 +1,15 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
-import { ArrowRightLeft, Asterisk, BatteryWarning, CalendarClock, ChevronRight, Pill, UserRoundCheck, Wrench, type LucideIcon } from 'lucide-react';
+import { ChevronRight } from 'lucide-react';
 import { formatRelative } from '@/shared/domain/model/valueobjects/relative-time.ts';
 import {
   Bone,
   ErrorState,
   Skeleton,
 } from '@/shared/presentation/components/ui/index.ts';
-import { markNotificationsRead } from '../../application/notifications.store.ts';
-import { isReminder, isToday, isUrgent, type CaregiverNotification, type NotificationKind } from '../../domain/model/notification.entity.ts';
-
-const KIND: Record<NotificationKind, { icon: LucideIcon; tone: string }> = {
-  assistance_request: { icon: Asterisk, tone: 'bg-alivia-danger/10 text-alivia-danger' },
-  low_battery: { icon: BatteryWarning, tone: 'bg-alivia-warning-soft text-alivia-warning' },
-  upcoming_activity: { icon: CalendarClock, tone: 'bg-alivia-primary-mist text-alivia-primary' },
-  incident_update: { icon: Wrench, tone: 'bg-alivia-mint text-alivia-secondary-deep' },
-  handover_escalated: { icon: ArrowRightLeft, tone: 'bg-alivia-danger/10 text-alivia-danger' },
-  medication_overdue: { icon: Pill, tone: 'bg-alivia-warning-soft text-alivia-warning' },
-  shift_reminder: { icon: UserRoundCheck, tone: 'bg-alivia-primary-mist text-alivia-primary' },
-  medication_reminder: { icon: Pill, tone: 'bg-alivia-primary-mist text-alivia-primary' },
-};
+import { markNotificationsRead, openAlertDetail } from '../../application/notifications.store.ts';
+import { isReminder, isToday, isUrgent, type CaregiverNotification } from '../../domain/model/notification.entity.ts';
+import { NOTIFICATION_KIND as KIND, priorityLabel } from '../notification-presentation.ts';
 
 interface NotificationListProps {
   readonly items: readonly CaregiverNotification[];
@@ -29,7 +19,7 @@ interface NotificationListProps {
   readonly onNavigate?: () => void;
 }
 
-function Item({ item, onOpen }: { readonly item: CaregiverNotification; readonly onOpen: () => void }) {
+function Item({ item, onOpen, onDetail }: { readonly item: CaregiverNotification; readonly onOpen: () => void; readonly onDetail: () => void }) {
   const kind = KIND[item.kind];
   const urgent = isUrgent(item);
   return (
@@ -48,9 +38,8 @@ function Item({ item, onOpen }: { readonly item: CaregiverNotification; readonly
             {formatRelative(item.createdAt)}
           </time>
         </div>
-        {/* Worded, not only colored, so a reminder never reads as an alert. */}
         <p className={`text-xs font-bold ${isReminder(item) ? 'text-alivia-primary' : 'text-alivia-danger'}`}>
-          {isReminder(item) ? 'Recordatorio' : 'Alerta'}
+          {priorityLabel(item)}
         </p>
         <p className="mt-0.5 text-sm text-alivia-text">{item.body}</p>
         <button
@@ -65,6 +54,15 @@ function Item({ item, onOpen }: { readonly item: CaregiverNotification; readonly
           {item.actionLabel}
           {!urgent && <ChevronRight className="size-4" aria-hidden="true" />}
         </button>
+        {!isReminder(item) && (
+          <button
+            type="button"
+            onClick={onDetail}
+            className="mt-1 ml-4 inline-flex min-h-11 items-center text-sm font-semibold text-alivia-text-muted hover:text-alivia-primary-dark hover:underline"
+          >
+            Ver detalle
+          </button>
+        )}
       </div>
     </li>
   );
@@ -145,7 +143,15 @@ export function NotificationList({ items, status, onRetry, onNavigate }: Notific
                   </h3>
                   <ul className="divide-y divide-alivia-primary-mist">
                     {group.list.map((item) => (
-                      <Item key={item.id} item={item} onOpen={() => open(item)} />
+                      <Item
+                        key={item.id}
+                        item={item}
+                        onOpen={() => open(item)}
+                        onDetail={() => {
+                          onNavigate?.();
+                          openAlertDetail(item.id);
+                        }}
+                      />
                     ))}
                   </ul>
                 </section>

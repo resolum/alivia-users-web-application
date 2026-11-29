@@ -2,7 +2,9 @@ import { useNavigate } from 'react-router';
 import { BatteryLow, Wifi, Wrench } from 'lucide-react';
 import { formatRelative, formatTime } from '@/shared/domain/model/valueobjects/relative-time.ts';
 import { Button, Drawer, StatusDot } from '@/shared/presentation/components/ui/index.ts';
-import type { Device } from '../../domain/model/device.entity.ts';
+import { useLoad } from '@/shared/presentation/hooks/useLoad.ts';
+import { loadDeviceHistory } from '../../application/tracking.store.ts';
+import { lastAction, type Device } from '../../domain/model/device.entity.ts';
 import { HEALTH, KIND_ICON } from '../device-presentation.ts';
 
 const EVENT_DOT = { ok: 'bg-alivia-secondary-deep', info: 'bg-alivia-primary', warning: 'bg-alivia-warning' } as const;
@@ -19,6 +21,10 @@ function Row({ label, children }: { readonly label: string; readonly children: R
 export function DeviceDetailDrawer({ device, onClose }: { readonly device: Device | null; readonly onClose: () => void }) {
   const navigate = useNavigate();
   const Icon = device ? KIND_ICON[device.kind] : null;
+  const { state, stale } = useLoad(() => (device ? loadDeviceHistory(device.id) : new Promise<never>(() => {})), [device?.id]);
+  // The full device history wins; until it arrives (or if it fails) the events already received stand in.
+  const history = state.status === 'ready' && !stale ? state.data : device?.history ?? [];
+  const last = lastAction(history);
   const report = (type?: string) => {
     if (!device) return;
     const params = new URLSearchParams({ report: '1', device: device.id });
@@ -104,6 +110,15 @@ export function DeviceDetailDrawer({ device, onClose }: { readonly device: Devic
                   {device.connectivity}
                 </span>
               </Row>
+              <Row label="Última acción">
+                {last ? (
+                  <span className={last.tone === 'warning' ? 'text-alivia-warning' : ''}>
+                    {last.title} · {formatRelative(last.at).toLowerCase()}
+                  </span>
+                ) : (
+                  'Sin acciones registradas'
+                )}
+              </Row>
               <Row label="Última sincronización">
                 {device.hasReported ? `${formatTime(device.lastSyncAt)} (${formatRelative(device.lastSyncAt).toLowerCase()})` : 'Sin reportes todavía'}
               </Row>
@@ -121,9 +136,13 @@ export function DeviceDetailDrawer({ device, onClose }: { readonly device: Devic
 
           <section>
             <h3 className="text-xs font-bold tracking-wide text-alivia-text-muted uppercase">Historial reciente</h3>
+            {state.status === 'error' && (
+              <p className="mt-2 text-xs text-alivia-text-muted">No pudimos traer el historial completo; se muestra lo último recibido.</p>
+            )}
+            {history.length === 0 && <p className="mt-2 text-sm text-alivia-text-muted">Todavía no hay eventos de este dispositivo.</p>}
             <ol className="mt-3 space-y-4 border-l-2 border-alivia-primary-mist pl-4">
-              {device.history.map((event) => (
-                <li key={event.at} className="relative">
+              {history.map((event, index) => (
+                <li key={event.id ?? `${event.at}-${index}`} className="relative">
                   <span aria-hidden="true" className={`absolute top-1.5 -left-[21px] size-2.5 rounded-full ring-2 ring-white ${EVENT_DOT[event.tone]}`} />
                   <p className={`text-sm font-semibold ${event.tone === 'warning' ? 'text-alivia-warning' : 'text-alivia-primary-dark'}`}>
                     {formatRelative(event.at) === 'Ayer' ? 'Ayer ' : ''}

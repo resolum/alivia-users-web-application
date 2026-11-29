@@ -1,10 +1,12 @@
 import { BaseApi } from '@/shared/infrastructure/base-api.ts';
 import { respond } from '@/shared/infrastructure/local-collection.ts';
-import type { ActionResult, DeviceAction, DeviceKind } from '../domain/model/device-action.ts';
+import type { ActionResult, AutonomyCounts, AutonomyReport, DeviceAction, DeviceKind } from '../domain/model/device-action.ts';
 
 export interface AnalyticsApi {
   readonly isSample: boolean;
   listActions(): Promise<DeviceAction[]>;
+  /** Backend counts of the period; null when there is no backend to ask. */
+  getAutonomy(from: Date, to: Date): Promise<AutonomyReport | null>;
 }
 
 interface AssistedPersonResource { readonly id?: number }
@@ -22,6 +24,13 @@ interface RecentEventResource {
   readonly attributes?: Record<string, unknown>;
 }
 interface RecentEventsResource { readonly items?: readonly RecentEventResource[] }
+interface AutonomyResource {
+  readonly total: AutonomyCounts;
+  readonly byDevice?: readonly { readonly deviceId: number; readonly counts: AutonomyCounts }[];
+  readonly edgeLink?: string;
+  readonly lastUpdatedAt?: string | null;
+  readonly mayHavePendingEvents?: boolean;
+}
 
 const DEVICE_KINDS: Record<string, DeviceKind | undefined> = {
   LIGHT: 'light', DOOR: 'door', WINDOW: 'window', CURTAIN: 'curtain',
@@ -75,27 +84,63 @@ export function toDeviceActions(events: readonly RecentEventResource[], devices:
   });
 }
 
-const sampleAnalyticsApi: AnalyticsApi = { isSample: true, listActions: () => respond([]) };
+/** Joins the backend counts with the names and kinds the home status knows. */
+export function toAutonomyReport(resource: AutonomyResource, devices: readonly DeviceResource[]): AutonomyReport {
+  const deviceById = new Map(devices.map((device) => [device.deviceId, device]));
+  return {
+    total: resource.total,
+    devices: (resource.byDevice ?? []).map(({ deviceId, counts }) => {
+      const device = deviceById.get(deviceId);
+      return {
+        deviceId: String(deviceId),
+        name: device?.alias?.trim() || `Dispositivo ${deviceId}`,
+        kind: device?.type == null ? null : DEVICE_KINDS[device.type.toUpperCase()] ?? null,
+        counts,
+      };
+    }),
+    lastUpdatedAt: resource.lastUpdatedAt ?? null,
+    mayHavePendingEvents: resource.mayHavePendingEvents ?? false,
+    edgeOffline: resource.edgeLink === 'OFFLINE',
+  };
+}
+
+const sampleAnalyticsApi: AnalyticsApi = { isSample: true, listActions: () => respond([]), getAutonomy: () => respond(null) };
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/$/, '');
 const PEOPLE_PATH = (import.meta.env.VITE_ASSISTED_PERSONS_ENDPOINT_PATH ?? 'assisted-persons').replace(/^\//, '');
 const STATUS_PATH = (import.meta.env.VITE_HOME_DEVICE_STATUS_ENDPOINT_PATH ?? 'devices/status').replace(/^\//, '');
 
-async function getJson<T>(url: string): Promise<T> {
+/** `missing` is what a 404 means for that resource, e.g. a person whose home is not set up yet. */
+async function getJson<T>(url: string, missing?: T): Promise<T> {
   const response = await BaseApi.request(url, { method: 'GET' }, { authenticated: true });
+  if (response.status === 404 && missing !== undefined) return missing;
   if (!response.ok) throw new Error(`No se pudieron cargar las métricas (${response.status}).`);
   return response.json() as Promise<T>;
 }
 
+async function personRoot(): Promise<string | null> {
+  const payload = await getJson<AssistedPersonResource[] | AssistedPersonResource>(`${API_BASE_URL}/${PEOPLE_PATH}`);
+  const person = Array.isArray(payload) ? payload[0] : payload;
+  return person?.id == null ? null : `${API_BASE_URL}/${PEOPLE_PATH}/${encodeURIComponent(person.id)}`;
+}
+
 const httpAnalyticsApi: AnalyticsApi = {
   isSample: false,
+  getAutonomy: async (from, to) => {
+    const root = await personRoot();
+    if (root == null) return null;
+    const period = new URLSearchParams({ from: from.toISOString(), to: to.toISOString() });
+    const [status, autonomy] = await Promise.all([
+      getJson<HomeStatusResource>(`${root}/${STATUS_PATH}`).catch((): HomeStatusResource => ({})),
+      getJson<AutonomyResource>(`${root}/analytics/autonomy?${period}`),
+    ]);
+    return toAutonomyReport(autonomy, status.devices ?? []);
+  },
   listActions: async () => {
-    const payload = await getJson<AssistedPersonResource[] | AssistedPersonResource>(`${API_BASE_URL}/${PEOPLE_PATH}`);
-    const person = Array.isArray(payload) ? payload[0] : payload;
-    if (person?.id == null) return [];
-    const root = `${API_BASE_URL}/${PEOPLE_PATH}/${encodeURIComponent(person.id)}`;
+    const root = await personRoot();
+    if (root == null) return [];
     const [status, recent] = await Promise.all([
-      getJson<HomeStatusResource>(`${root}/${STATUS_PATH}`),
-      getJson<RecentEventsResource>(`${root}/events/recent?limit=100`),
+      getJson<HomeStatusResource>(`${root}/${STATUS_PATH}`, {}),
+      getJson<RecentEventsResource>(`${root}/events/recent?limit=100`, {}),
     ]);
     return toDeviceActions(recent.items ?? [], status.devices ?? []);
   },

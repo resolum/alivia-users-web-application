@@ -1,3 +1,4 @@
+import { saveErrorMessage } from '../save-error-message.ts';
 import { useState, type FormEvent } from 'react';
 import { Plus, X } from 'lucide-react';
 import { toIsoDate } from '@/shared/domain/model/valueobjects/relative-time.ts';
@@ -76,7 +77,7 @@ export function MedicationFormDrawer({ open, network, actor, assistedPersonId, o
   const [indicationRef, setIndicationRef] = useState('');
   const [submitted, setSubmitted] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
 
   // Only caregivers allowed to record doses can be made responsible for them.
   const authorized = linkedCaregivers(network).filter((caregiver) => caregiver.can('record_medications'));
@@ -94,7 +95,7 @@ export function MedicationFormDrawer({ open, network, actor, assistedPersonId, o
     setCaregiverId('');
     setIndicationRef('');
     setSubmitted(false);
-    setFailed(false);
+    setFailed(null);
     onClose();
   };
 
@@ -103,12 +104,12 @@ export function MedicationFormDrawer({ open, network, actor, assistedPersonId, o
     setSubmitted(true);
     if (Object.keys(command.validate()).length > 0) return;
     setSaving(true);
-    setFailed(false);
+    setFailed(null);
     try {
       onSaved(await scheduleMedication(command, network, actor));
       close();
-    } catch {
-      setFailed(true);
+    } catch (error) {
+      setFailed(saveErrorMessage(error, 'No pudimos guardar la programación. Verifica que tengas permiso e inténtalo de nuevo.'));
     } finally {
       setSaving(false);
     }
@@ -192,7 +193,7 @@ export function MedicationFormDrawer({ open, network, actor, assistedPersonId, o
         {text('med-indication', 'Indicación que lo sustenta', indicationRef, setIndicationRef, 'indicationRef', 'Receta o indicación médica previa.', 'Receta Dr. Paredes, 12/10/2026')}
         {failed && (
           <p role="alert" className="rounded-lg bg-alivia-danger/10 px-3 py-2 text-sm text-alivia-danger">
-            No pudimos guardar la programación. Verifica que tengas permiso e inténtalo de nuevo.
+            {failed}
           </p>
         )}
       </form>
