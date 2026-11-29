@@ -30,10 +30,10 @@ export function ContractingTrackingView() {
       .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : 'No pudimos consultar el seguimiento.'));
   }, [draftId]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { void load(); }, [load]);
   useEffect(() => {
     if (tracking?.stage !== 'EVALUATION') return undefined;
-    const timer = window.setInterval(load, REFRESH_MS);
+    const timer = window.setInterval(() => void load(), REFRESH_MS);
     return () => window.clearInterval(timer);
   }, [tracking?.stage, load]);
 
