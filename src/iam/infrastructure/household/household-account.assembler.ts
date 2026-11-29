@@ -16,6 +16,7 @@ export class HouseholdAccountAssembler {
       address: command.address,
       district: command.district,
       city: command.city,
+      ...(command.location ?? {}),
     };
   }
 
@@ -26,7 +27,7 @@ export class HouseholdAccountAssembler {
     return new HouseholdAccount({
       id: String(response.id),
       alias: response.alias,
-      responsibleAccountId: response.responsibleAccountId,
+      responsibleAccountId: String(response.responsibleAccountId ?? ''),
     });
   }
 }

@@ -1,11 +1,12 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { Link, Navigate, useNavigate } from 'react-router';
 import {
   Checkbox,
   PasswordField,
 } from '@/shared/presentation/components/base-form/index.ts';
 import { useDocumentTitle } from '@/shared/presentation/hooks/useDocumentTitle.ts';
-import { getRegistrationProgress, signUp } from '../../application/iam.store.ts';
+import { discardRegistrationProgress, getRegistrationProgress, signUp } from '../../application/iam.store.ts';
+import { registrationEntry } from '../../application/registration-entry.ts';
 import type { FieldErrors } from '../../domain/model/field-errors.ts';
 import { IamError } from '../../domain/model/iam-error.ts';
 import { evaluatePassword, passwordsMatch } from '../../domain/model/password-policy.ts';
@@ -16,8 +17,10 @@ import { AuthFormHeader } from '../components/AuthFormHeader.tsx';
 import { AuthSubmitButton } from '../components/AuthSubmitButton.tsx';
 import { PasswordRequirements } from '../components/PasswordRequirements.tsx';
 import { RegistrationLayout } from '../components/RegistrationLayout.tsx';
+import { PeruMobileField } from '../components/PeruMobileField.tsx';
 import { RegistrationTextField } from '../components/RegistrationTextField.tsx';
 import { fieldErrorMessage, focusFirstInvalid } from '../field-error-message.ts';
+import { useIamSession } from '../hooks/useIamSession.ts';
 import { useIamTranslations } from '../hooks/useIamTranslations.ts';
 import { useSubmission } from '../hooks/useSubmission.ts';
 
@@ -72,9 +75,16 @@ export function SignUpView() {
   const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [errors, setErrors] = useState<FieldErrors<SignUpFormField>>({});
 
-  // A responsible client who already created the household resumes at configuration.
-  if (getRegistrationProgress()?.householdId) {
-    return <Navigate to="/contract/configuration" replace />;
+  // A signed-in responsible client who already created the household resumes where they left off; progress
+  // without a session is stale and the visitor registers again from the account step.
+  const { status: sessionStatus } = useIamSession();
+  const entry = registrationEntry(getRegistrationProgress(), sessionStatus);
+  const discardStale = entry.kind === 'fresh' && entry.discardStale;
+  useEffect(() => {
+    if (discardStale) discardRegistrationProgress();
+  }, [discardStale]);
+  if (entry.kind === 'resume') {
+    return <Navigate to={entry.to} replace />;
   }
 
   const emailTaken = errorKey === 'emailAlreadyRegistered';
@@ -148,7 +158,7 @@ export function SignUpView() {
               autoComplete="given-name"
               maxLength={75}
               value={values.firstName}
-              onValueChange={(value) => change('firstName', value)}
+              onValueChange={(value) => change('firstName', value.replace(/[^a-zA-ZáéíóúÁÉÍÓÚñÑüÜ\s'-]/g, ''))}
               error={message('firstName')}
             />
             <RegistrationTextField
@@ -157,7 +167,7 @@ export function SignUpView() {
               autoComplete="family-name"
               maxLength={75}
               value={values.lastName}
-              onValueChange={(value) => change('lastName', value)}
+              onValueChange={(value) => change('lastName', value.replace(/[^a-zA-ZáéíóúÁÉÍÓÚñÑüÜ\s'-]/g, ''))}
               error={message('lastName')}
             />
             <div className="sm:col-span-2">
@@ -176,13 +186,9 @@ export function SignUpView() {
               />
             </div>
             <div className="sm:col-span-2">
-              <RegistrationTextField
+              <PeruMobileField
                 id={`${ID_PREFIX}-phoneNumber`}
                 label={t.signUp.phoneLabel}
-                type="tel"
-                inputMode="tel"
-                autoComplete="tel"
-                placeholder="987 654 321"
                 value={values.phoneNumber}
                 onValueChange={(value) => change('phoneNumber', value)}
                 error={message('phoneNumber')}
@@ -196,7 +202,7 @@ export function SignUpView() {
               autoComplete="off"
               maxLength={8}
               value={values.dni}
-              onValueChange={(value) => change('dni', value)}
+              onValueChange={(value) => change('dni', value.replace(/\D/g, '').slice(0, 8))}
               error={message('dni')}
             />
             <RegistrationTextField

@@ -2,15 +2,18 @@
 import type { AuthTokens } from '@/shared/infrastructure/token-storage.ts';
 import type { Account } from '../domain/model/account.entity.ts';
 import type { AuthSession } from '../domain/model/auth-session.ts';
+import type { ChangePasswordCommand } from '../domain/model/change-password.command.ts';
 import type { CreateHouseholdAccountCommand } from '../domain/model/create-household-account.command.ts';
 import type { ForgotPasswordCommand } from '../domain/model/forgot-password.command.ts';
 import type { HouseholdAccount } from '../domain/model/household-account.entity.ts';
 import { IamError } from '../domain/model/iam-error.ts';
 import type { ResendVerificationCommand } from '../domain/model/resend-verification.command.ts';
-import type { DefinePasswordCommand } from '../domain/model/reset-password.command.ts';
+import type { ResetPasswordCommand } from '../domain/model/reset-password.command.ts';
 import type { SignInCommand } from '../domain/model/sign-in.command.ts';
 import type { SignUpCommand } from '../domain/model/sign-up.command.ts';
+import type { RegisterAssistedPersonCommand } from '../domain/model/register-assisted-person.command.ts';
 import type { VerifyEmailCommand } from '../domain/model/verify-email.command.ts';
+import { AssistedPersonApiEndpoint } from './assisted-person/assisted-person-api-endpoint.ts';
 import { HouseholdAccountApiEndpoint } from './household/household-account-api-endpoint.ts';
 import { LogoutApiEndpoint } from './logout/logout-api-endpoint.ts';
 import { PasswordRecoveryApiEndpoint } from './password-recovery/password-recovery-api-endpoint.ts';
@@ -27,16 +30,22 @@ import { VerifyEmailApiEndpoint } from './verify-email/verify-email-api-endpoint
  */
 export interface IamApi {
   readonly signUp: (command: SignUpCommand) => Promise<Account>;
-  readonly verifyEmail: (command: VerifyEmailCommand) => Promise<Account>;
+  readonly verifyEmail: (command: VerifyEmailCommand) => Promise<AuthSession>;
   readonly resendVerification: (command: ResendVerificationCommand) => Promise<void>;
   readonly signIn: (command: SignInCommand) => Promise<AuthSession>;
   readonly refreshSession: (refreshToken: string) => Promise<AuthTokens>;
   readonly logout: (refreshToken: string) => Promise<void>;
   readonly requestPasswordReset: (command: ForgotPasswordCommand) => Promise<void>;
-  readonly resetPassword: (command: DefinePasswordCommand) => Promise<void>;
+  readonly resetPassword: (command: ResetPasswordCommand) => Promise<void>;
+  readonly changePassword: (command: ChangePasswordCommand) => Promise<void>;
   readonly createHouseholdAccount: (
     command: CreateHouseholdAccountCommand,
   ) => Promise<HouseholdAccount>;
+  /** Registers the assisted person of the household and returns its identifier. */
+  readonly registerAssistedPerson: (
+    householdId: string,
+    command: RegisterAssistedPersonCommand,
+  ) => Promise<string>;
 }
 
 const signUpEndpoint = new SignUpApiEndpoint();
@@ -47,6 +56,7 @@ const refreshEndpoint = new RefreshApiEndpoint();
 const logoutEndpoint = new LogoutApiEndpoint();
 const passwordRecoveryEndpoint = new PasswordRecoveryApiEndpoint();
 const householdAccountEndpoint = new HouseholdAccountApiEndpoint();
+const assistedPersonEndpoint = new AssistedPersonApiEndpoint();
 
 async function run<T>(operation: () => Promise<T>): Promise<T> {
   try {
@@ -80,8 +90,12 @@ const httpIamApi: IamApi = {
     run(() => passwordRecoveryEndpoint.requestPasswordReset(command)),
   resetPassword: (command) =>
     run(() => passwordRecoveryEndpoint.resetPassword(command)),
+  changePassword: (command) =>
+    run(() => passwordRecoveryEndpoint.changePassword(command)),
   createHouseholdAccount: (command) =>
     run(() => householdAccountEndpoint.create(command)),
+  registerAssistedPerson: (householdId, command) =>
+    run(() => assistedPersonEndpoint.register(householdId, command)),
 };
 
 interface EnvironmentSetting {
