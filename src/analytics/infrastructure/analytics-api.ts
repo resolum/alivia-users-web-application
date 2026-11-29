@@ -109,8 +109,10 @@ const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/$/, ''
 const PEOPLE_PATH = (import.meta.env.VITE_ASSISTED_PERSONS_ENDPOINT_PATH ?? 'assisted-persons').replace(/^\//, '');
 const STATUS_PATH = (import.meta.env.VITE_HOME_DEVICE_STATUS_ENDPOINT_PATH ?? 'devices/status').replace(/^\//, '');
 
-async function getJson<T>(url: string): Promise<T> {
+/** `missing` is what a 404 means for that resource, e.g. a person whose home is not set up yet. */
+async function getJson<T>(url: string, missing?: T): Promise<T> {
   const response = await BaseApi.request(url, { method: 'GET' }, { authenticated: true });
+  if (response.status === 404 && missing !== undefined) return missing;
   if (!response.ok) throw new Error(`No se pudieron cargar las métricas (${response.status}).`);
   return response.json() as Promise<T>;
 }
@@ -137,8 +139,8 @@ const httpAnalyticsApi: AnalyticsApi = {
     const root = await personRoot();
     if (root == null) return [];
     const [status, recent] = await Promise.all([
-      getJson<HomeStatusResource>(`${root}/${STATUS_PATH}`),
-      getJson<RecentEventsResource>(`${root}/events/recent?limit=100`),
+      getJson<HomeStatusResource>(`${root}/${STATUS_PATH}`, {}),
+      getJson<RecentEventsResource>(`${root}/events/recent?limit=100`, {}),
     ]);
     return toDeviceActions(recent.items ?? [], status.devices ?? []);
   },

@@ -5,7 +5,6 @@ import { formatDateTime, formatRelative } from '@/shared/domain/model/valueobjec
 import { Button, Drawer, StatusDot, Toast, useToast } from '@/shared/presentation/components/ui/index.ts';
 import {
   confirmAlert,
-  isNotificationsSample,
   markNotificationsRead,
   subscribeToAlertDetail,
   watchNotifications,
@@ -185,12 +184,9 @@ export function AlertCenter({ personName }: AlertCenterProps) {
   useEffect(() => watchNotifications(), []);
   useEffect(() => subscribeToAlertDetail(setDetailId), []);
 
-  // Sample alerts never pop up: they would look like a real emergency.
-  const tray = isNotificationsSample()
-    ? []
-    : items.filter(
-      (item) => !item.read && !isReminder(item) && !dismissed.has(item.id) && (isUrgent(item) || Date.parse(item.createdAt) > openedAt),
-    );
+  const tray = items.filter(
+    (item) => !item.read && !isReminder(item) && !dismissed.has(item.id) && (isUrgent(item) || Date.parse(item.createdAt) > openedAt),
+  );
   const detail = items.find((item) => item.id === detailId) ?? null;
 
   return (

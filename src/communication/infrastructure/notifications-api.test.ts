@@ -3,16 +3,12 @@ import { getNotificationsApi } from './notifications-api.ts';
 import { BaseApi } from '@/shared/infrastructure/base-api.ts';
 
 describe('Notifications API', () => {
-  it('returns fallback notifications when request fails', async () => {
+  it('shows no sample notices when the backend cannot be reached', async () => {
     vi.spyOn(BaseApi, 'request').mockRejectedValue(new Error('Network error'));
 
-    const api = getNotificationsApi();
-    const list = await api.list();
+    const list = await getNotificationsApi().list();
 
-    expect(Array.isArray(list)).toBe(true);
-    expect(list.length).toBeGreaterThan(0);
-    expect(list[0]).toHaveProperty('title');
-    expect(list[0]).toHaveProperty('kind');
+    expect(list.some((item) => item.id.startsWith('ntf-'))).toBe(false);
   });
 
   it('maps backend notifications to caregiver notifications', async () => {

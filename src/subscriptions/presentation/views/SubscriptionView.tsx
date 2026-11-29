@@ -1,3 +1,4 @@
+import { Link } from 'react-router';
 import { useState, type ReactNode } from 'react';
 import { CalendarClock, Check, DoorOpen, Download, Radio } from 'lucide-react';
 import {
@@ -167,6 +168,12 @@ export function SubscriptionView() {
           <p className="mt-1 text-sm text-alivia-text-muted">
             Cuando contrates un plan, aquí verás tu cobertura, renovaciones y comprobantes de pago.
           </p>
+          <Link
+            to="/plans"
+            className="mt-5 inline-flex min-h-11 items-center rounded-lg bg-alivia-primary-dark px-5 text-sm font-semibold text-white transition-colors hover:bg-alivia-primary"
+          >
+            Elegir un plan
+          </Link>
         </div>
       )}
 

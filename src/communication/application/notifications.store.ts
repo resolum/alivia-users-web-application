@@ -17,8 +17,6 @@ export function subscribeToNotifications(listener: Listener): () => void {
   return () => listeners.delete(listener);
 }
 
-export const isNotificationsSample = () => getNotificationsApi().isSample;
-
 let inflight: Promise<readonly CaregiverNotification[]> | null = null;
 
 /** Bell, tray and page share one request while it is running. */

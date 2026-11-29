@@ -376,9 +376,12 @@ const backendDosesApi: CareCoordinationApi = {
   },
 
   saveShift: async (command, caregiverName, allowConflict) => {
+    // The backend parses both ids as numbers and answers 400 otherwise; local ids ("cg-...", "sh-...") are sample data.
+    const numeric = (id: string | null) => id !== null && /^\d+$/.test(id);
+    if (!numeric(command.values.caregiverId)) throw new AssistanceApiError('invalid_caregiver');
     try {
       const body = {
-        shiftId: command.shiftId,
+        shiftId: numeric(command.shiftId) ? command.shiftId : null,
         caregiverId: command.values.caregiverId,
         caregiverName,
         startsAt: command.start.toISOString(),
@@ -578,6 +581,8 @@ const backendDosesApi: CareCoordinationApi = {
       assistedPersonId: Number(assistedPersonId) || null,
       indicationRef,
     };
+    // A non-numeric id is the sample person shown while the account has none in the backend.
+    if (!/^\d+$/.test(String(assistedPersonId))) throw new AssistanceApiError('not_found');
     const url = `${BASE_URL}/assisted-persons/${encodeURIComponent(assistedPersonId)}/${MEDICATIONS_PATH}`;
     const response = await BaseApi.request(
       url,

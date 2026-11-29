@@ -3,7 +3,6 @@ import { LocalCollection, respond } from '@/shared/infrastructure/local-collecti
 import type { CaregiverNotification, NotificationKind } from '../domain/model/notification.entity.ts';
 
 export interface NotificationsApi {
-  readonly isSample: boolean;
   list(): Promise<CaregiverNotification[]>;
   markRead(ids: readonly string[]): Promise<void>;
   /** Confirms one critical alert; rejects when the backend did not record it. */
@@ -27,30 +26,8 @@ interface BackendNotification {
 
 const BASE_URL = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/$/, '');
 
-const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
-
-const notifications = new LocalCollection<CaregiverNotification>('alivia.communication.notifications', () => [
-  {
-    id: 'ntf-1', kind: 'assistance_request', title: 'Solicitud de asistencia',
-    body: 'Don Alberto pidió ayuda desde el micrófono asistencial SOS.', createdAt: ago(2), read: false,
-    route: '/devices?device=dev-0101', actionLabel: 'Ver solicitud',
-  },
-  {
-    id: 'ntf-2', kind: 'low_battery', title: 'Batería baja',
-    body: 'El sensor de ventana tiene 18 % de carga.', createdAt: ago(12), read: false,
-    route: '/devices?device=dev-0104', actionLabel: 'Ver dispositivo',
-  },
-  {
-    id: 'ntf-3', kind: 'upcoming_activity', title: 'Actividad próxima',
-    body: 'Almuerzo nutritivo y balanceado programado para la 1:00 p. m.', createdAt: ago(30), read: false,
-    route: '/activities', actionLabel: 'Ver actividad',
-  },
-  {
-    id: 'ntf-4', kind: 'incident_update', title: 'Visita técnica programada',
-    body: 'Santiago Vega revisará el sensor de ventana (INC-2026-0084).', createdAt: ago(60 * 26), read: true,
-    route: '/incidents/inc-0084', actionLabel: 'Ver seguimiento',
-  },
-]);
+/** Alerts raised by the app itself (escalations, reminders): only families' browsers keep them. */
+const notifications = new LocalCollection<CaregiverNotification>('alivia.communication.notifications', () => []);
 
 function mapBackendTypeToKind(type: string, sourceId: string): NotificationKind {
   switch (type) {
@@ -74,21 +51,6 @@ function mapBackendTypeToKind(type: string, sourceId: string): NotificationKind 
   }
 }
 
-function mapKindToBackendType(kind: NotificationKind): string {
-  switch (kind) {
-    case 'low_battery':
-      return 'LOW_BATTERY';
-    case 'assistance_request':
-      return 'HELP_REQUEST_DELAYED';
-    case 'upcoming_activity':
-    case 'shift_reminder':
-    case 'medication_reminder':
-      return 'CARE_ACTIVITY_REMINDER';
-    default:
-      return 'ASSIGNMENT_CREATED';
-  }
-}
-
 const ROUTES: Partial<Record<NotificationKind, string>> = {
   shift_reminder: '/shifts',
   medication_reminder: '/medications',
@@ -108,7 +70,9 @@ const ACTION_LABELS: Partial<Record<NotificationKind, string>> = {
   edge_reconnected: 'Ver estado del hogar',
 };
 
-const SEED_IDS = new Set(['ntf-1', 'ntf-2', 'ntf-3', 'ntf-4']);
+// Sample notices older versions stored in the browser; never shown again.
+const OLD_SAMPLE_IDS = new Set(['ntf-1', 'ntf-2', 'ntf-3', 'ntf-4']);
+const localAlerts = () => notifications.all().filter((item) => !OLD_SAMPLE_IDS.has(item.id));
 
 function toCaregiverNotification(b: BackendNotification): CaregiverNotification {
   const kind = mapBackendTypeToKind(b.type, b.sourceId ?? '');
@@ -128,8 +92,7 @@ function toCaregiverNotification(b: BackendNotification): CaregiverNotification 
 }
 
 const localNotificationsApi: NotificationsApi = {
-  isSample: true,
-  list: () => respond(notifications.all()),
+  list: () => respond(localAlerts()),
   markRead: async (ids) => {
     notifications.replaceAll(notifications.all().map((item) => (ids.includes(item.id) ? { ...item, read: true } : item)));
     return respond(undefined);
@@ -142,12 +105,8 @@ const localNotificationsApi: NotificationsApi = {
 };
 
 let everLoaded = false;
-let usingSample = false;
 
 const httpNotificationsApi: NotificationsApi = {
-  get isSample() {
-    return usingSample;
-  },
   list: async () => {
     let res: Response;
     try {
@@ -158,15 +117,13 @@ const httpNotificationsApi: NotificationsApi = {
     } catch (error) {
       // Once real data arrived, a lost connection keeps it on screen instead of swapping in the sample.
       if (everLoaded) throw error;
-      usingSample = true;
       return localNotificationsApi.list();
     }
     if (!res.ok) throw new Error(`No se pudieron leer las notificaciones (${res.status}).`);
     everLoaded = true;
-    usingSample = false;
     const data: unknown = await res.json();
-    // Alerts raised in this browser (escalations, reminders) live locally; the sample seed never mixes with real data.
-    const local = notifications.all().filter((item) => !SEED_IDS.has(item.id));
+    // Alerts raised in this browser (escalations, reminders) live locally.
+    const local = localAlerts();
     return [...(Array.isArray(data) ? (data as BackendNotification[]).map(toCaregiverNotification) : []), ...local];
   },
   markRead: async (ids) => {
@@ -185,28 +142,13 @@ const httpNotificationsApi: NotificationsApi = {
     await localNotificationsApi.markRead(ids);
   },
   confirm: async (id) => {
-    if (usingSample || Number.isNaN(Number(id))) return localNotificationsApi.confirm(id);
+    if (Number.isNaN(Number(id))) return localNotificationsApi.confirm(id);
     const res = await BaseApi.request(`${BASE_URL}/notifications/${encodeURIComponent(id)}/read`, { method: 'POST' }, { authenticated: true });
     if (!res.ok) throw new Error(`No se pudo confirmar la alerta (${res.status}).`);
   },
-  publish: async (notification) => {
-    try {
-      await BaseApi.request(`${BASE_URL}/notifications`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          recipientUserId: 1,
-          type: mapKindToBackendType(notification.kind),
-          sourceId: notification.id,
-          title: notification.title,
-          body: notification.body,
-        }),
-      }, { authenticated: true });
-    } catch {
-      // fallback
-    }
-    await localNotificationsApi.publish(notification);
-  },
+  // POST /notifications is administrator-only (403 for families), so alerts raised in the app stay in this browser;
+  // list() already merges them with the backend ones.
+  publish: (notification) => localNotificationsApi.publish(notification),
 };
 
 export function getNotificationsApi(): NotificationsApi {

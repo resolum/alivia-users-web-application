@@ -1,3 +1,4 @@
+import { saveErrorMessage } from '../save-error-message.ts';
 import { useState, type FormEvent } from 'react';
 import { TriangleAlert } from 'lucide-react';
 import { toIsoDate } from '@/shared/domain/model/valueobjects/relative-time.ts';
@@ -37,7 +38,7 @@ export function ShiftFormDrawer({ target, defaultDate, network, shifts, onClose,
   // The coincidence is shown first; a second press confirms it knowingly.
   const [acknowledged, setAcknowledged] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
 
   const [shownTarget, setShownTarget] = useState(target);
   if (target !== shownTarget) {
@@ -49,7 +50,7 @@ export function ShiftFormDrawer({ target, defaultDate, network, shifts, onClose,
     setNotes(editing?.notes ?? '');
     setSubmitted(false);
     setAcknowledged(false);
-    setFailed(false);
+    setFailed(null);
   }
 
   const command = new AssignShiftCommand(editing?.id ?? null, { caregiverId, date, startTime, endTime, notes });
@@ -69,11 +70,11 @@ export function ShiftFormDrawer({ target, defaultDate, network, shifts, onClose,
       return;
     }
     setSaving(true);
-    setFailed(false);
+    setFailed(null);
     try {
       onSaved(await saveShift(command, network, conflicts.length > 0), editing === null);
-    } catch {
-      setFailed(true);
+    } catch (error) {
+      setFailed(saveErrorMessage(error, 'No pudimos guardar el turno. Revisa tu conexión e inténtalo de nuevo.'));
     } finally {
       setSaving(false);
     }
@@ -207,7 +208,7 @@ export function ShiftFormDrawer({ target, defaultDate, network, shifts, onClose,
 
         {failed && (
           <p role="alert" className="rounded-lg bg-alivia-danger/10 px-3 py-2 text-sm text-alivia-danger">
-            No pudimos guardar el turno. Revisa tu conexión e inténtalo de nuevo.
+            {failed}
           </p>
         )}
       </form>

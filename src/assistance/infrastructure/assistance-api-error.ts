@@ -5,6 +5,8 @@ export type AssistanceErrorCode =
   | 'has_pending'
   | 'invitation_closed'
   | 'already_recorded'
+  /** The chosen caregiver exists only in this browser, not in the backend. */
+  | 'invalid_caregiver'
   /** The backend has no endpoint for this action yet. */
   | 'unavailable';
 
