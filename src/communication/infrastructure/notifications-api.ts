@@ -6,6 +6,8 @@ export interface NotificationsApi {
   readonly isSample: boolean;
   list(): Promise<CaregiverNotification[]>;
   markRead(ids: readonly string[]): Promise<void>;
+  /** Confirms one critical alert; rejects when the backend did not record it. */
+  confirm(id: string): Promise<void>;
   publish(notification: CaregiverNotification): Promise<void>;
 }
 
@@ -58,8 +60,15 @@ function mapBackendTypeToKind(type: string, sourceId: string): NotificationKind 
       return sourceId.startsWith('reminder-dose-') ? 'medication_reminder' : 'upcoming_activity';
     case 'LOW_BATTERY':
       return 'low_battery';
+    case 'HELP_REQUESTED':
     case 'HELP_REQUEST_DELAYED':
       return 'assistance_request';
+    case 'ACTUATOR_FAILURE':
+      return 'actuator_failure';
+    case 'EDGE_DISCONNECTED':
+      return 'edge_disconnected';
+    case 'EDGE_RECONNECTED':
+      return 'edge_reconnected';
     default:
       return 'incident_update';
   }
@@ -80,21 +89,31 @@ function mapKindToBackendType(kind: NotificationKind): string {
   }
 }
 
-const REMINDER_ROUTES: Partial<Record<NotificationKind, string>> = {
+const ROUTES: Partial<Record<NotificationKind, string>> = {
   shift_reminder: '/shifts',
   medication_reminder: '/medications',
+  // The source of a home alert is the Edge event ("edge-..."), not a device id, so it opens the whole home.
+  assistance_request: '/devices',
+  low_battery: '/devices',
+  actuator_failure: '/devices',
+  edge_disconnected: '/devices',
+  edge_reconnected: '/devices',
 };
+
+const ACTION_LABELS: Partial<Record<NotificationKind, string>> = {
+  assistance_request: 'Ver solicitud',
+  low_battery: 'Ver dispositivo',
+  actuator_failure: 'Ver dispositivo',
+  edge_disconnected: 'Ver estado del hogar',
+  edge_reconnected: 'Ver estado del hogar',
+};
+
+const SEED_IDS = new Set(['ntf-1', 'ntf-2', 'ntf-3', 'ntf-4']);
 
 function toCaregiverNotification(b: BackendNotification): CaregiverNotification {
   const kind = mapBackendTypeToKind(b.type, b.sourceId ?? '');
-  const route = kind === 'low_battery' || kind === 'assistance_request'
-    ? (b.sourceId ? `/devices?device=${encodeURIComponent(b.sourceId)}` : '/devices')
-    : (REMINDER_ROUTES[kind] ?? '/activities');
-  const actionLabel = kind === 'assistance_request'
-    ? 'Ver solicitud'
-    : kind === 'low_battery'
-      ? 'Ver dispositivo'
-      : 'Ver detalle';
+  const route = ROUTES[kind] ?? '/activities';
+  const actionLabel = ACTION_LABELS[kind] ?? 'Ver detalle';
 
   return {
     id: String(b.id),
@@ -115,31 +134,40 @@ const localNotificationsApi: NotificationsApi = {
     notifications.replaceAll(notifications.all().map((item) => (ids.includes(item.id) ? { ...item, read: true } : item)));
     return respond(undefined);
   },
+  confirm: (id) => localNotificationsApi.markRead([id]),
   publish: async (notification) => {
     notifications.save(notification);
     return respond(undefined);
   },
 };
 
+let everLoaded = false;
+let usingSample = false;
+
 const httpNotificationsApi: NotificationsApi = {
-  isSample: false,
+  get isSample() {
+    return usingSample;
+  },
   list: async () => {
+    let res: Response;
     try {
-      const res = await BaseApi.request(`${BASE_URL}/notifications`, {
+      res = await BaseApi.request(`${BASE_URL}/notifications`, {
         method: 'GET',
         headers: { 'Accept': 'application/json' },
       }, { authenticated: true });
-      if (!res.ok) {
-        return localNotificationsApi.list();
-      }
-      const data: BackendNotification[] = await res.json();
-      if (!Array.isArray(data) || data.length === 0) {
-        return localNotificationsApi.list();
-      }
-      return data.map(toCaregiverNotification);
-    } catch {
+    } catch (error) {
+      // Once real data arrived, a lost connection keeps it on screen instead of swapping in the sample.
+      if (everLoaded) throw error;
+      usingSample = true;
       return localNotificationsApi.list();
     }
+    if (!res.ok) throw new Error(`No se pudieron leer las notificaciones (${res.status}).`);
+    everLoaded = true;
+    usingSample = false;
+    const data: unknown = await res.json();
+    // Alerts raised in this browser (escalations, reminders) live locally; the sample seed never mixes with real data.
+    const local = notifications.all().filter((item) => !SEED_IDS.has(item.id));
+    return [...(Array.isArray(data) ? (data as BackendNotification[]).map(toCaregiverNotification) : []), ...local];
   },
   markRead: async (ids) => {
     try {
@@ -155,6 +183,11 @@ const httpNotificationsApi: NotificationsApi = {
       // fallback
     }
     await localNotificationsApi.markRead(ids);
+  },
+  confirm: async (id) => {
+    if (usingSample || Number.isNaN(Number(id))) return localNotificationsApi.confirm(id);
+    const res = await BaseApi.request(`${BASE_URL}/notifications/${encodeURIComponent(id)}/read`, { method: 'POST' }, { authenticated: true });
+    if (!res.ok) throw new Error(`No se pudo confirmar la alerta (${res.status}).`);
   },
   publish: async (notification) => {
     try {

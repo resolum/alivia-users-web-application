@@ -1,10 +1,12 @@
 import { BaseApi } from '@/shared/infrastructure/base-api.ts';
 import { LocalCollection, respond } from '@/shared/infrastructure/local-collection.ts';
-import { Device, NEVER_SYNCED, type DeviceKind, type HomeEdge, type DeviceProps, type HomeDevices, type Room } from '../domain/model/device.entity.ts';
+import { Device, NEVER_SYNCED, type DeviceEvent, type DeviceKind, type HomeEdge, type DeviceProps, type HomeDevices, type Room } from '../domain/model/device.entity.ts';
 
 export interface TrackingApi {
   readonly isSample: boolean;
   getHomeDevices(): Promise<HomeDevices>;
+  /** History of one device, newest first. */
+  getDeviceHistory(deviceId: string): Promise<DeviceEvent[]>;
 }
 
 const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
@@ -65,6 +67,7 @@ const localTrackingApi: TrackingApi = {
     const newest = list.map((props) => props.lastSyncAt).sort((a, b) => a.localeCompare(b)).at(-1) ?? new Date(0).toISOString();
     return { rooms: ROOMS, devices: list.map((props) => new Device(props)), hubOnline: list.some((props) => props.online), hubLastContactAt: newest };
   },
+  getDeviceHistory: async (deviceId) => respond(devices.find(deviceId)?.history.slice() ?? []),
 };
 
 /** One device of `GET /assisted-persons/{id}/devices/status`. */
@@ -93,7 +96,9 @@ export interface HomeEdgeStatusResource {
 export interface HomeStatusResource {
   readonly householdId: number;
   readonly edgeLink: 'ONLINE' | 'OFFLINE' | 'UNKNOWN';
+  readonly offlineSince?: string;
   readonly lastUpdatedAt?: string;
+  readonly mayHavePendingEvents?: boolean;
   readonly devices: readonly HomeDeviceStatusResource[];
   readonly edges?: readonly HomeEdgeStatusResource[];
 }
@@ -118,6 +123,65 @@ const KINDS: Record<string, { kind: DeviceKind; description: string }> = {
   CURTAIN: { kind: 'curtain', description: 'Apertura y cierre de la cortina' },
 };
 
+/** One event of `GET /devices/{id}/events` or `GET /assisted-persons/{id}/events/recent`. */
+export interface DeviceEventResource {
+  readonly eventId: string;
+  readonly type: string;
+  readonly severity?: string;
+  readonly result?: string;
+  readonly origin?: 'LIVE' | 'SYNCED';
+  readonly deviceId?: number;
+  readonly occurredAt: string;
+  readonly action?: string;
+  readonly batteryPct?: number;
+  readonly detail?: string;
+}
+
+const ACTIONS: Record<string, string> = { ON: 'encender', OFF: 'apagar', OPEN: 'abrir', CLOSE: 'cerrar' };
+
+function describeEvent(event: DeviceEventResource): Pick<DeviceEvent, 'title' | 'detail' | 'tone'> {
+  const action = ACTIONS[(event.action ?? '').toUpperCase()] ?? 'accionar';
+  switch (event.type) {
+    case 'COMMAND_REQUESTED':
+      return { title: `Pidió ${action}`, detail: 'Orden recibida, esperando al dispositivo.', tone: 'info' };
+    case 'COMMAND_RESULT':
+      if (event.result === 'SUCCESS') return { title: `Acción completada: ${action}`, detail: 'El dispositivo confirmó la acción.', tone: 'ok' };
+      if (event.result === 'NO_CONFIRMATION') return { title: `Sin confirmación al ${action}`, detail: 'El dispositivo no confirmó si se movió.', tone: 'warning' };
+      return { title: `No se pudo ${action}`, detail: event.detail ?? 'El dispositivo informó una falla. Los demás siguen funcionando.', tone: 'warning' };
+    case 'COMMAND_REJECTED':
+      return event.result === 'REJECTED_UNAUTHORIZED'
+        ? { title: 'Orden rechazada', detail: 'La acción no está permitida en este dispositivo.', tone: 'warning' }
+        : { title: 'Orden no reconocida', detail: 'La voz no se entendió con suficiente seguridad; no se ejecutó nada.', tone: 'info' };
+    case 'DEVICE_STATE_CHANGED':
+      return { title: 'Cambio de estado', detail: event.detail ?? 'El dispositivo informó un nuevo estado.', tone: 'ok' };
+    case 'DEVICE_RECOVERED':
+      return { title: 'Volvió a funcionar', detail: event.detail ?? 'El dispositivo responde otra vez.', tone: 'ok' };
+    case 'LOW_BATTERY':
+      return { title: 'Batería baja', detail: event.batteryPct == null ? 'Conviene cambiar la batería.' : `Queda ${event.batteryPct} % de batería.`, tone: 'warning' };
+    case 'DEVICE_FAILURE':
+      return { title: 'Falla del dispositivo', detail: event.detail ?? 'El dispositivo no respondió.', tone: 'warning' };
+    case 'DEVICE_DISCONNECTED':
+      return { title: 'Sin conexión', detail: 'Se conserva su último estado conocido.', tone: 'warning' };
+    default:
+      return { title: 'Evento del dispositivo', detail: event.detail ?? event.type, tone: 'info' };
+  }
+}
+
+/** What the caregiver reads of one event: what was understood and how it ended, never audio. */
+export function toDeviceEvent(event: DeviceEventResource): DeviceEvent {
+  const synced = event.origin === 'SYNCED';
+  const described = describeEvent(event);
+  return {
+    ...described,
+    detail: synced ? `${described.detail} Ejecutado sin Internet y sincronizado después.` : described.detail,
+    tone: event.severity === 'IMPORTANT' || event.severity === 'CRITICAL' ? 'warning' : described.tone,
+    id: event.eventId,
+    at: event.occurredAt,
+    command: event.type.startsWith('COMMAND_'),
+    synced,
+  };
+}
+
 const STATES: Record<string, string> = {
   OPEN: 'Abierta', CLOSED: 'Cerrada', ON: 'Encendida', OFF: 'Apagada', LISTENING: 'En escucha', IDLE: 'En espera',
 };
@@ -138,7 +202,7 @@ function stateLabelOf(device: HomeDeviceStatusResource): string {
 }
 
 /** Maps the backend's view of the home to the entities the Devices screen shows. */
-export function toHomeDevices(resource: HomeStatusResource): HomeDevices {
+export function toHomeDevices(resource: HomeStatusResource, recent: readonly DeviceEventResource[] = []): HomeDevices {
   const rooms = new Map<string, Room>();
   const list = resource.devices.map((device) => {
     const kind = KINDS[device.type] ?? KINDS.MICROPHONE;
@@ -159,9 +223,12 @@ export function toHomeDevices(resource: HomeStatusResource): HomeDevices {
       connectivity: 'Edge Alivia del hogar',
       lastSyncAt: device.lastCommunicationAt ?? device.lastUpdatedAt ?? NEVER_SYNCED,
       technicianName: 'Técnico Alivia',
-      history: (device.faults ?? []).map((fault) => ({
-        at: device.lastUpdatedAt ?? new Date(0).toISOString(), title: 'Falla reportada', detail: fault, tone: 'warning' as const,
-      })),
+      history: [
+        ...(device.faults ?? []).map((fault) => ({
+          at: device.lastUpdatedAt ?? new Date(0).toISOString(), title: 'Falla reportada', detail: fault, tone: 'warning' as const,
+        })),
+        ...recent.filter((event) => event.deviceId === device.deviceId).map(toDeviceEvent),
+      ].sort((a, b) => b.at.localeCompare(a.at)),
     });
   });
   return {
@@ -170,12 +237,28 @@ export function toHomeDevices(resource: HomeStatusResource): HomeDevices {
     edges: (resource.edges ?? []).map(toHomeEdge),
     hubOnline: resource.edgeLink === 'ONLINE',
     hubLastContactAt: resource.lastUpdatedAt ?? NEVER_SYNCED,
+    offlineSince: resource.offlineSince ?? null,
+    mayHavePendingEvents: resource.mayHavePendingEvents ?? false,
   };
 }
 
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/$/, '');
 const ASSISTED_PERSONS_PATH = (import.meta.env.VITE_ASSISTED_PERSONS_ENDPOINT_PATH ?? 'assisted-persons').replace(/^\//, '');
 const STATUS_PATH = (import.meta.env.VITE_HOME_DEVICE_STATUS_ENDPOINT_PATH ?? 'devices/status').replace(/^\//, '');
+
+const RECENT_LIMIT = 100;
+
+/** Recent events only enrich the screen: without them the device state still shows. */
+async function recentEventsOf(root: string): Promise<DeviceEventResource[]> {
+  try {
+    const response = await BaseApi.request(`${root}/events/recent?limit=${RECENT_LIMIT}`, { method: 'GET' }, { authenticated: true });
+    if (!response.ok) return [];
+    const body = await response.json() as { items?: DeviceEventResource[] };
+    return body.items ?? [];
+  } catch {
+    return [];
+  }
+}
 
 let usingSample = true;
 
@@ -197,12 +280,23 @@ const httpTrackingApi: TrackingApi = {
     const person = (Array.isArray(data) ? data[0] : data) as { id?: number } | undefined;
     usingSample = false;
     if (person?.id == null) return { rooms: [], devices: [], hubOnline: false, hubLastContactAt: new Date(0).toISOString() };
-    const response = await BaseApi.request(
-      `${API_BASE_URL}/${ASSISTED_PERSONS_PATH}/${encodeURIComponent(person.id)}/${STATUS_PATH}`, { method: 'GET' }, { authenticated: true });
+    const root = `${API_BASE_URL}/${ASSISTED_PERSONS_PATH}/${encodeURIComponent(person.id)}`;
+    const [response, recent] = await Promise.all([
+      BaseApi.request(`${root}/${STATUS_PATH}`, { method: 'GET' }, { authenticated: true }),
+      recentEventsOf(root),
+    ]);
     // 404: the person has no home with an installation yet, so there is nothing installed to show.
     if (response.status === 404) return { rooms: [], devices: [], hubOnline: false, hubLastContactAt: new Date(0).toISOString() };
     if (!response.ok) throw new Error(`No se pudo leer el estado de los dispositivos (${response.status}).`);
-    return toHomeDevices(await response.json() as HomeStatusResource);
+    return toHomeDevices(await response.json() as HomeStatusResource, recent);
+  },
+  getDeviceHistory: async (deviceId) => {
+    if (usingSample) return localTrackingApi.getDeviceHistory(deviceId);
+    const response = await BaseApi.request(
+      `${API_BASE_URL}/devices/${encodeURIComponent(deviceId)}/events?size=20`, { method: 'GET' }, { authenticated: true });
+    if (!response.ok) throw new Error(`No se pudo leer el historial del dispositivo (${response.status}).`);
+    const page = await response.json() as { items?: DeviceEventResource[] };
+    return (page.items ?? []).map(toDeviceEvent);
   },
 };
 

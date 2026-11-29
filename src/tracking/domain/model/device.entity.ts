@@ -10,11 +10,21 @@ export type DevicePower =
 export type DeviceHealth = 'operational' | 'attention' | 'offline';
 
 export interface DeviceEvent {
+  /** Id the Edge gave the event; absent on sample data. */
+  readonly id?: string;
   readonly at: string;
   readonly title: string;
   readonly detail: string;
   readonly tone: 'ok' | 'info' | 'warning';
+  /** A command asked by voice or panel (request, result or rejection), not a state report. */
+  readonly command?: boolean;
+  /** Executed in the home without Internet and synced later. */
+  readonly synced?: boolean;
 }
+
+/** The latest command of a history (newest first), i.e. the device's last action. */
+export const lastAction = (history: readonly DeviceEvent[]): DeviceEvent | null =>
+  history.find((event) => event.command) ?? null;
 
 export interface DeviceProps {
   readonly id: string;
@@ -122,6 +132,10 @@ export interface HomeDevices {
   /** Whether the home hub is reaching the platform, and when it last did. */
   readonly hubOnline: boolean;
   readonly hubLastContactAt: string;
+  /** Since when the first silent edge stopped reporting; absent while online or unknown. */
+  readonly offlineSince?: string | null;
+  /** Events may still wait in an edge that has not synced them. */
+  readonly mayHavePendingEvents?: boolean;
 }
 
 /** Without news from the home for this long, events may be waiting to sync. */

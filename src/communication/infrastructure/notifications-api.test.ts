@@ -46,5 +46,28 @@ describe('Notifications API', () => {
     expect(list[0].title).toBe('Sensor de ventana');
     expect(list[0].read).toBe(false);
     expect(list[0].actionLabel).toBe('Ver dispositivo');
+    expect(list[0].route).toBe('/devices');
+  });
+
+  it('maps urgent home alerts and never fills an empty inbox with samples', async () => {
+    vi.spyOn(BaseApi, 'request').mockResolvedValue(new Response(JSON.stringify([
+      { id: 7, recipientUserId: 1, type: 'ACTUATOR_FAILURE', sourceId: 'edge-ev-1', title: 'Falla en un dispositivo', body: 'Puerta no respondió.',
+        status: 'UNREAD', readAt: null, pushStatus: 'PENDING', pushAttempts: 0, createdAt: '2026-11-28T10:00:00Z' },
+    ]), { status: 200 }));
+    const [failure] = await getNotificationsApi().list();
+    expect(failure.kind).toBe('actuator_failure');
+
+    vi.spyOn(BaseApi, 'request').mockResolvedValue(new Response('[]', { status: 200 }));
+    expect((await getNotificationsApi().list()).some((item) => item.id.startsWith('ntf-'))).toBe(false);
+  });
+
+  it('keeps real data instead of the sample when the connection drops after a load', async () => {
+    vi.spyOn(BaseApi, 'request').mockRejectedValue(new Error('offline'));
+    await expect(getNotificationsApi().list()).rejects.toThrow('offline');
+  });
+
+  it('reports a backend error instead of showing samples', async () => {
+    vi.spyOn(BaseApi, 'request').mockResolvedValue(new Response('{}', { status: 500 }));
+    await expect(getNotificationsApi().list()).rejects.toThrow();
   });
 });

@@ -63,3 +63,73 @@ export function summarize(actions: readonly DeviceAction[]): ActionSummary {
   }
   return { byKind, byResult, local: actions.filter((action) => action.executedLocally).length, total: actions.length };
 }
+
+/** Commands of the autonomy endpoint, each counted once whatever the Edge resent. */
+export interface AutonomyCounts {
+  readonly requested: number;
+  readonly succeeded: number;
+  readonly failed: number;
+  readonly rejectedLowConfidence: number;
+  readonly rejectedUnauthorized: number;
+  readonly noConfirmation: number;
+  readonly inProgress: number;
+  readonly executedLocally: number;
+}
+
+export interface DeviceAutonomy {
+  readonly deviceId: string;
+  readonly name: string;
+  /** null for a device that is not an actuator (a microphone). */
+  readonly kind: DeviceKind | null;
+  readonly counts: AutonomyCounts;
+}
+
+/** Backend equivalent: AutonomyMetrics (Analytics). Counts only, never audio. */
+export interface AutonomyReport {
+  readonly total: AutonomyCounts;
+  readonly devices: readonly DeviceAutonomy[];
+  readonly lastUpdatedAt: string | null;
+  readonly mayHavePendingEvents: boolean;
+  /** At least one edge of the home stopped reporting. */
+  readonly edgeOffline: boolean;
+}
+
+export interface AutonomySummary extends ActionSummary {
+  readonly rejectedUnauthorized: number;
+  readonly inProgress: number;
+}
+
+const ZERO: AutonomyCounts = {
+  requested: 0, succeeded: 0, failed: 0, rejectedLowConfidence: 0, rejectedUnauthorized: 0, noConfirmation: 0, inProgress: 0, executedLocally: 0,
+};
+
+/** The summary of the whole home, or of one device when deviceId is given. */
+export function summarizeAutonomy(report: AutonomyReport, deviceId: string): AutonomySummary {
+  const devices = deviceId === '' ? report.devices : report.devices.filter((device) => device.deviceId === deviceId);
+  const counts = deviceId === ''
+    ? report.total
+    : devices.reduce<AutonomyCounts>((sum, device) => ({
+      requested: sum.requested + device.counts.requested,
+      succeeded: sum.succeeded + device.counts.succeeded,
+      failed: sum.failed + device.counts.failed,
+      rejectedLowConfidence: sum.rejectedLowConfidence + device.counts.rejectedLowConfidence,
+      rejectedUnauthorized: sum.rejectedUnauthorized + device.counts.rejectedUnauthorized,
+      noConfirmation: sum.noConfirmation + device.counts.noConfirmation,
+      inProgress: sum.inProgress + device.counts.inProgress,
+      executedLocally: sum.executedLocally + device.counts.executedLocally,
+    }), ZERO);
+  const byKind = { light: { requested: 0, executed: 0 }, door: { requested: 0, executed: 0 }, window: { requested: 0, executed: 0 }, curtain: { requested: 0, executed: 0 } };
+  for (const device of devices) {
+    if (!device.kind) continue;
+    byKind[device.kind].requested += device.counts.requested;
+    byKind[device.kind].executed += device.counts.succeeded;
+  }
+  return {
+    byKind,
+    byResult: { succeeded: counts.succeeded, failed: counts.failed, low_confidence: counts.rejectedLowConfidence, unconfirmed: counts.noConfirmation },
+    local: counts.executedLocally,
+    total: counts.requested,
+    rejectedUnauthorized: counts.rejectedUnauthorized,
+    inProgress: counts.inProgress,
+  };
+}

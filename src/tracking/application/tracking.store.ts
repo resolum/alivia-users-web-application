@@ -1,9 +1,11 @@
-import type { HomeDevices } from '../domain/model/device.entity.ts';
+import type { DeviceEvent, HomeDevices } from '../domain/model/device.entity.ts';
 import { getTrackingApi } from '../infrastructure/tracking-api.ts';
 
 export const isTrackingSample = () => getTrackingApi().isSample;
 
 export const loadHomeDevices = (): Promise<HomeDevices> => getTrackingApi().getHomeDevices();
+
+export const loadDeviceHistory = (deviceId: string): Promise<DeviceEvent[]> => getTrackingApi().getDeviceHistory(deviceId);
 
 export class SupervisionForbiddenError extends Error {
   constructor() {
